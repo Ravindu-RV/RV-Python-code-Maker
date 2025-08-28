@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Python Web Code Editor</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/theme/material-darker.min.css">
+<style>
+body { margin:0; font-family: monospace; display:flex; height:100vh; background:#0d1117; color:#c9d1d9; }
+.sidebar { width:220px; background:#161b22; padding:10px; display:flex; flex-direction:column; }
+.sidebar h2 { margin:0 0 10px; font-size:16px; }
+.project-item { padding:6px 10px; border-radius:6px; cursor:pointer; margin-bottom:4px; background:#21262d; display:flex; justify-content:space-between; align-items:center; }
+.project-item:hover { background:#30363d; }
+.editor-container { flex:1; display:flex; flex-direction:row; }
+.editor-pane { flex:1; display:flex; flex-direction:column; }
+.editor { flex:1; display:block; position:relative; }
+.buttons { padding:5px 10px; background:#161b22; display:flex; gap:5px; }
+button { background:#238636; color:white; border:none; padding:6px 10px; border-radius:6px; cursor:pointer; }
+button:hover { background:#2ea043; }
+input { padding:5px; margin:5px 0; border-radius:5px; border:none; background:#0d1117; color:#c9d1d9; }
+.CodeMirror { height:100%; font-size:14px; }
+#output { width:300px; background:#111; color:#0f0; padding:5px; overflow:auto; font-family:monospace; }
+.preview-container { display:flex; flex-direction:column; width:300px; transition: width 0.3s ease; }
+.preview-container.collapsed { width:0; }
+</style>
+</head>
+<body>
+
+<div class="sidebar">
+  <h2>Projects</h2>
+  <div id="projectList"></div>
+  <input id="projectName" type="text" placeholder="New project name">
+  <button onclick="saveProject()">💾 Save</button>
+</div>
+
+<div class="editor-container">
+  <div class="editor-pane">
+    <div class="buttons">
+      <button onclick="runCode()">▶ Run</button>
+      <button onclick="togglePreview()">🖥 Preview</button>
+    </div>
+    <div class="editor"><textarea id="pythonCode"># Write your Python code here
+print("Hello, RV World!")</textarea></div>
+  </div>
+  <div class="preview-container" id="previewContainer">
+    <pre id="output"></pre>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/mode/python/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/addon/edit/closetag.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.13/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.24.1/full/pyodide.js"></script>
+
+<script>
+let pyodideReady = false;
+let pyodide;
+
+async function loadPyodideAndPackages() {
+    pyodide = await loadPyodide();
+    pyodideReady = true;
+}
+loadPyodideAndPackages();
+
+const editor = CodeMirror.fromTextArea(document.getElementById('pythonCode'), {
+  mode: 'python',
+  theme: 'material-darker',
+  lineNumbers: true,
+  matchBrackets: true,
+  autoCloseBrackets: true,
+  indentUnit: 4,
+});
+
+// --- Run Python Code ---
+async function runCode() {
+  const code = editor.getValue();
+  const outputEl = document.getElementById('output');
+  outputEl.textContent = '';
+  if (!pyodideReady) {
+    outputEl.textContent = "Pyodide loading, please wait...";
+    return;
+  }
+
+  pyodide.runPython(`
+import sys
+from js import document
+class Stdout:
+    def __init__(self):
+        self.el = document.getElementById("output")
+    def write(self, s):
+        self.el.textContent += s
+    def flush(self): pass
+sys.stdout = Stdout()
+sys.stderr = Stdout()
+`);
+
+  try {
+    await pyodide.runPythonAsync(code);
+  } catch (e) {
+    outputEl.textContent += "\nError: " + e;
+  }
+}
+
+// --- Preview Controls ---
+function togglePreview() {
+  document.getElementById('previewContainer').classList.toggle('collapsed');
+}
+
+// --- Project Save/Load/Delete ---
+function saveProject() {
+  const name = document.getElementById('projectName').value.trim();
+  if (!name) { alert("Enter project name"); return; }
+  const project = { code: editor.getValue() };
+  localStorage.setItem("py_project_" + name, JSON.stringify(project));
+  loadProjects();
+  alert("Project saved!");
+}
+
+function loadProjects() {
+  const list = document.getElementById('projectList');
+  list.innerHTML = '';
+  Object.keys(localStorage).forEach(key => {
+    if (key.startsWith('py_project_')) {
+      const name = key.replace('py_project_', '');
+      const div = document.createElement('div');
+      div.className = 'project-item';
+      const span = document.createElement('span');
+      span.textContent = name;
+      span.style.cursor = 'pointer';
+      span.onclick = () => openProject(name, true); // auto-run on open
+      div.appendChild(span);
+      const delBtn = document.createElement('button');
+      delBtn.textContent = '🗑';
+      delBtn.style.background = '#bf4b4b';
+      delBtn.style.border = 'none';
+      delBtn.style.color = 'white';
+      delBtn.style.borderRadius = '4px';
+      delBtn.style.cursor = 'pointer';
+      delBtn.onclick = e => { e.stopPropagation(); if (confirm(`Delete project "${name}"?`)) { localStorage.removeItem('py_project_' + name); loadProjects(); } };
+      div.appendChild(delBtn);
+      list.appendChild(div);
+    }
+  });
+}
+
+// Open project and optionally run it
+function openProject(name, autoRun=false) {
+  const data = localStorage.getItem('py_project_' + name);
+  if (!data) return alert("Cannot load project!");
+  let project;
+  try { project = JSON.parse(data); } catch(e){ return alert("Error parsing project!"); }
+  document.getElementById('projectName').value = name;
+  editor.setValue(project.code || "");
+  setTimeout(()=>editor.refresh(), 50);
+  document.getElementById('output').textContent = '';
+  if (autoRun) runCode();
+}
+
+// --- Initialize ---
+loadProjects();
+</script>
+</body>
+</html>
